@@ -65,6 +65,40 @@
       }
     }
   },
+  "common": {
+    "update_low_disk": "⚠️ **Low disk space ({percent}% used).** Free up space on the Docker host before updating.",
+    "update_low_disk_with_cleanup": "⚠️ **Low disk space ({percent}% used).** Open [Repairs](/config/repairs) to clean up Docker on this Arcane instance."
+  },
+  "exceptions": {
+    "update_disk_full": {"message": "Docker ran out of disk space. Free up space on the Docker host and retry the update."},
+    "update_disk_full_with_cleanup": {"message": "Docker ran out of disk space. Open Settings → Repairs to clean up this Arcane instance, then retry the update."}
+  },
+  "issues": {
+    "low_disk": {
+      "title": "Docker disk nearly full: {instance}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Clean up Docker: {instance}",
+            "description": "Docker disk usage is {percent}%. This permanently removes stopped containers, dangling images and unused networks on **{instance}**. Volumes and build cache are left alone.",
+            "data": {"confirm": "I confirm permanent deletion of these resources"}
+          }
+        },
+        "error": {"confirmation_required": "Confirm deletion to start the cleanup."},
+        "abort": {
+          "instance_unavailable": "This Arcane instance is unavailable.",
+          "storage_unavailable": "Disk usage is currently unavailable. Try again after the next refresh.",
+          "no_longer_full": "This Docker host is no longer low on disk space.",
+          "cleanup_failed": "Could not start cleanup: {error}",
+          "cleanup_submitted": "Arcane accepted the cleanup. This warning clears when disk usage drops below 90%."
+        }
+      }
+    },
+    "low_disk_manual": {
+      "title": "Docker disk nearly full: {instance}",
+      "description": "Docker disk usage is {percent}%. Free up space on the Docker host."
+    }
+  },
   "services": {
     "prune": {
       "name": "Clean up Docker resources",

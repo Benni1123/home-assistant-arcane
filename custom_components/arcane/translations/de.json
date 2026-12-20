@@ -65,6 +65,40 @@
       }
     }
   },
+  "common": {
+    "update_low_disk": "⚠️ **Speicher fast voll ({percent} % belegt).** Gib vor dem Update Speicherplatz auf dem Docker-Host frei.",
+    "update_low_disk_with_cleanup": "⚠️ **Speicher fast voll ({percent} % belegt).** Öffne [Reparaturen](/config/repairs), um Docker auf dieser Arcane-Instanz zu bereinigen."
+  },
+  "exceptions": {
+    "update_disk_full": {"message": "Docker hat keinen freien Speicherplatz mehr. Gib Speicherplatz auf dem Docker-Host frei und versuche das Update erneut."},
+    "update_disk_full_with_cleanup": {"message": "Docker hat keinen freien Speicherplatz mehr. Öffne Einstellungen → Reparaturen, bereinige die betroffene Arcane-Instanz und versuche das Update erneut."}
+  },
+  "issues": {
+    "low_disk": {
+      "title": "Docker-Speicher fast voll: {instance}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Docker bereinigen: {instance}",
+            "description": "Der Docker-Speicher ist zu {percent} % belegt. Die Bereinigung entfernt auf **{instance}** dauerhaft gestoppte Container, Dangling-Images und ungenutzte Netzwerke. Volumes und Build-Cache bleiben erhalten.",
+            "data": {"confirm": "Ich bestätige, dass diese Ressourcen dauerhaft gelöscht werden"}
+          }
+        },
+        "error": {"confirmation_required": "Bestätige die Löschung, um die Bereinigung zu starten."},
+        "abort": {
+          "instance_unavailable": "Diese Arcane-Instanz ist nicht verfügbar.",
+          "storage_unavailable": "Die Speicherauslastung ist gerade nicht verfügbar. Versuche es nach der nächsten Aktualisierung erneut.",
+          "no_longer_full": "Auf diesem Docker-Host ist wieder genügend Speicher frei.",
+          "cleanup_failed": "Die Bereinigung konnte nicht gestartet werden: {error}",
+          "cleanup_submitted": "Arcane hat die Bereinigung angenommen. Die Warnung verschwindet, sobald die Speicherauslastung unter 90 % fällt."
+        }
+      }
+    },
+    "low_disk_manual": {
+      "title": "Docker-Speicher fast voll: {instance}",
+      "description": "Der Docker-Speicher ist zu {percent} % belegt. Gib Speicherplatz auf dem Docker-Host frei."
+    }
+  },
   "services": {
     "prune": {
       "name": "Docker-Ressourcen bereinigen",

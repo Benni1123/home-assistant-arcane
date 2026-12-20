@@ -433,11 +433,22 @@ class ArcaneApiClient:
         self, environment_id: str, container_id: str
     ) -> dict[str, Any]:
         """Apply Arcane's update strategy for one container."""
-        return await self._request(
+        payload = await self._request(
             "POST",
             f"/environments/{environment_id}/containers/{container_id}/update",
             timeout=300,
         )
+        result = payload.get("data")
+        # Arcane can report a failed Docker operation inside a successful HTTP response.
+        if isinstance(result, dict) and result.get("failed"):
+            errors = [
+                item["error"]
+                for item in result.get("items") or []
+                if isinstance(item, dict) and isinstance(item.get("error"), str)
+                and item["error"]
+            ]
+            raise ArcaneApiError("; ".join(errors) or "Arcane reported a failed update")
+        return payload
 
     async def async_get_container_state(
         self, environment_id: str, container_id: str

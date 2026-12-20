@@ -6,6 +6,14 @@ from collections.abc import Mapping
 import math
 from typing import Any
 
+LOW_DISK_PERCENT = 90
+
+STANDARD_PRUNE_MODES = {
+    "containers": "stopped",
+    "images": "dangling",
+    "networks": "unused",
+}
+
 PRUNE_MODES = {
     "containers": ("none", "stopped", "older_than"),
     "images": ("none", "dangling", "all", "older_than"),

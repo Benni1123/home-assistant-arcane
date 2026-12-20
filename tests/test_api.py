@@ -142,6 +142,19 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
             "POST", "/agents/remote/containers/container-id/update", timeout=300
         )
 
+    async def test_update_surfaces_docker_failure_in_successful_http_response(self):
+        self.client._api_v3 = True
+        self.session.request.return_value = Response({
+            "success": True,
+            "data": {
+                "failed": 1,
+                "items": [{"status": "failed", "error": "write: no space left on device"}],
+            },
+        })
+        with self.assertRaisesRegex(api.ArcaneApiError, "no space left on device"):
+            await self.client.async_update_container("remote", "container-id")
+        self.session.request.assert_awaited_once()
+
     async def test_v3_arcane_self_update_preserves_updater_strategy(self):
         self.session.request.side_effect = [
             Response(),
