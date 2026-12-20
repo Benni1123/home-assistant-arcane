@@ -130,16 +130,14 @@ class ArcaneContainerUpdate(ArcaneEntity, UpdateEntity):
 
     @property
     def _is_digest_update(self) -> bool:
-        """Return whether only the digest moved while the tag stayed put."""
+        """Use digests to distinguish updates without a distinct version."""
         info = self._update_info
         if not info.get("hasUpdate"):
             return False
-        latest_version = info.get("latestVersion") or None
-        return (
-            info.get("updateType") == "digest"
-            or latest_version is None
-            or latest_version == (info.get("currentVersion") or None)
-        )
+        # A floating tag can change both digest and version. Arcane still
+        # classifies that as a digest update.
+        latest_version = info.get("latestVersion")
+        return not latest_version or latest_version == info.get("currentVersion")
 
     @property
     def installed_version(self) -> str | None:
