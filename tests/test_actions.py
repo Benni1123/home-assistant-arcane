@@ -79,7 +79,10 @@ def load_modules():
         "homeassistant.components": ModuleType("homeassistant.components"),
     }
     attributes = {
-        "homeassistant.config_entries": {"ConfigEntry": FakeEntry},
+        "homeassistant.config_entries": {
+            "ConfigEntry": FakeEntry, "ConfigEntryState": SimpleNamespace(LOADED="loaded"),
+        },
+        "homeassistant.data_entry_flow": {"FlowResult": dict, "UnknownStep": RuntimeError},
         "homeassistant.core": {
             "HomeAssistant": object, "callback": lambda func: func,
         },
@@ -105,7 +108,20 @@ def load_modules():
         "homeassistant.components.select": {
             "SelectEntity": type("SelectEntity", (), {}),
         },
-        "homeassistant.exceptions": {"ServiceValidationError": ValueError},
+        "homeassistant.components.update": {
+            "UpdateEntity": type("UpdateEntity", (), {}),
+            "UpdateEntityFeature": SimpleNamespace(INSTALL=1),
+        },
+        "homeassistant.components.repairs": {"RepairsFlow": type("RepairsFlow", (), {})},
+        "homeassistant.helpers.issue_registry": {
+            "IssueSeverity": SimpleNamespace(WARNING="warning"),
+            "async_create_issue": Mock(),
+            "async_delete_issue": Mock(),
+        },
+        "homeassistant.exceptions": {
+            "HomeAssistantError": RuntimeError, "ServiceValidationError": ValueError,
+        },
+        "homeassistant.helpers.translation": {"async_get_translations": AsyncMock()},
         "homeassistant.const": {
             "PERCENTAGE": "%",
             "EntityCategory": SimpleNamespace(DIAGNOSTIC="diagnostic"),
@@ -113,6 +129,7 @@ def load_modules():
         },
         f"{package_name}.entity": {
             "ArcaneEntity": FakeEntity,
+            "compose_project": lambda container: None,
             "container_device_info": lambda *args: ({}, None),
         },
     }
@@ -126,10 +143,12 @@ def load_modules():
         sensors = importlib.import_module(f"{package_name}.sensor")
         switches = importlib.import_module(f"{package_name}.switch")
         selects = importlib.import_module(f"{package_name}.select")
-    return coordinator, buttons, sensors, switches, selects
+        updates = importlib.import_module(f"{package_name}.update")
+        repairs = importlib.import_module(f"{package_name}.repairs")
+    return coordinator, buttons, sensors, switches, selects, updates, repairs
 
 
-coordinator_module, buttons, sensors, switches, selects = load_modules()
+coordinator_module, buttons, sensors, switches, selects, updates, repairs = load_modules()
 
 
 class ActionTests(unittest.IsolatedAsyncioTestCase):
@@ -150,6 +169,81 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
         for task in self.entry.tasks:
             task.cancel()
         await asyncio.gather(*self.entry.tasks, return_exceptions=True)
+
+    def test_update_warning_uses_current_storage_and_clears_after_cleanup(self):
+        data = self.coordinator.data
+        data.containers["scan"]["updateInfo"] = {"hasUpdate": True}
+        entity = updates.ArcaneContainerUpdate(
+            self.coordinator, "scan", "{percent}% [Repairs](/config/repairs)"
+        )
+        self.assertIsNone(entity.release_summary)
+        data.storage["disk_percent"] = 90
+        self.assertEqual(
+            entity.release_summary,
+            "90% [Repairs](/config/repairs)",
+        )
+        data.storage["disk_percent"] = 89.9
+        self.assertIsNone(entity.release_summary)
+        data.storage["disk_percent"] = 95.2
+        data.containers["scan"]["updateInfo"]["hasUpdate"] = False
+        self.assertIsNone(entity.release_summary)
+
+    def test_storage_issue_is_scoped_and_clears_only_with_a_healthy_reading(self):
+        hass = object()
+        self.entry.entry_id = "arcane-local"
+        self.entry.title = "Arcane Local"
+        self.entry.runtime_data = self.coordinator
+        self.entry.async_on_unload = Mock()
+        self.client.uses_api_v3 = True
+        self.coordinator.last_update_success = True
+        self.coordinator.async_add_listener = Mock()
+        storage = self.coordinator.data.storage
+        storage["disk_percent"] = 95.2
+        with patch.object(repairs.ir, "async_create_issue") as create, patch.object(
+            repairs.ir, "async_delete_issue"
+        ) as delete:
+            repairs.async_setup_storage_repair(hass, self.entry)
+            create.assert_called_once_with(
+                hass, "arcane", "low_disk_arcane-local",
+                is_fixable=True, severity="warning", translation_key="low_disk",
+                translation_placeholders={"instance": "Arcane Local", "percent": "95.2"},
+            )
+            update_issue = self.coordinator.async_add_listener.call_args.args[0]
+            storage.clear()
+            update_issue()
+            delete.assert_not_called()
+            storage["disk_percent"] = 89.9
+            update_issue()
+            delete.assert_called_once_with(hass, "arcane", "low_disk_arcane-local")
+
+    async def test_storage_repair_submits_only_confirmed_preset_to_affected_entry(self):
+        coordinator = self.coordinator
+        self.client.uses_api_v3 = True
+        coordinator.last_update_success = True
+        coordinator.data.storage["disk_percent"] = 95.2
+        self.client.async_prune = AsyncMock(return_value={})
+        target = SimpleNamespace(
+            title="Arcane Local", domain="arcane", state="loaded", runtime_data=coordinator,
+        )
+        lookup = Mock(side_effect={"arcane-local": target}.__getitem__)
+        hass = SimpleNamespace(config_entries=SimpleNamespace(async_get_entry=lookup))
+        flow = await repairs.async_create_fix_flow(hass, "low_disk_arcane-local", None)
+        flow.hass = hass
+        flow.async_show_form = Mock(side_effect=lambda **result: result)
+        flow.async_abort = Mock(side_effect=lambda **result: result)
+
+        self.assertEqual((await flow.async_step_init())["data_schema"]({}), {"confirm": False})
+        decline = await flow.async_step_init({"confirm": False})
+        self.assertEqual(decline["errors"], {"confirm": "confirmation_required"})
+        self.client.async_prune.assert_not_awaited()
+        submitted = await flow.async_step_init({"confirm": True})
+        self.assertEqual(submitted["reason"], "cleanup_submitted")
+        self.client.async_prune.assert_awaited_once_with("0", {
+            "containers": {"mode": "stopped"},
+            "images": {"mode": "dangling"},
+            "networks": {"mode": "unused"},
+        })
+        self.assertEqual([call.args for call in lookup.call_args_list], [("arcane-local",)] * 3)
 
     async def test_start_and_resume_use_distinct_actions(self):
         self.client.async_start_container = AsyncMock()

@@ -8,10 +8,15 @@ from urllib.parse import urljoin, urlparse
 from homeassistant.components.update import UpdateEntity, UpdateEntityFeature
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.translation import async_get_translations
 
+from .api import ArcaneApiError
+from .const import DOMAIN
 from .coordinator import ArcaneCoordinator
 from .entity import ArcaneEntity, compose_project, container_device_info
+from .storage import LOW_DISK_PERCENT
 
 
 async def async_setup_entry(
@@ -21,6 +26,15 @@ async def async_setup_entry(
 ) -> None:
     """Set up an update entity for every discovered container."""
     coordinator = entry.runtime_data
+    translations = await async_get_translations(
+        hass, hass.config.language, "common", {DOMAIN}
+    )
+    warning_key = (
+        "update_low_disk_with_cleanup"
+        if coordinator.client.uses_api_v3
+        else "update_low_disk"
+    )
+    disk_warning = translations[f"component.{DOMAIN}.common.{warning_key}"]
     known: set[str] = set()
 
     @callback
@@ -31,7 +45,7 @@ async def async_setup_entry(
             return
         known.update(new_keys)
         async_add_entities(
-            [ArcaneContainerUpdate(coordinator, key) for key in new_keys]
+            [ArcaneContainerUpdate(coordinator, key, disk_warning) for key in new_keys]
         )
 
     add_new_entities()
@@ -58,9 +72,12 @@ class ArcaneContainerUpdate(ArcaneEntity, UpdateEntity):
     _attr_supported_features = UpdateEntityFeature.INSTALL
     _attr_icon = "mdi:docker"
 
-    def __init__(self, coordinator: ArcaneCoordinator, key: str) -> None:
+    def __init__(
+        self, coordinator: ArcaneCoordinator, key: str, disk_warning: str
+    ) -> None:
         super().__init__(coordinator)
         self._key = key
+        self._disk_warning = disk_warning
         self._attr_unique_id = f"{coordinator.environment_id}_{key}_update"
         self._installing = False
 
@@ -156,6 +173,16 @@ class ArcaneContainerUpdate(ArcaneEntity, UpdateEntity):
         return info.get("latestVersion") or self.installed_version
 
     @property
+    def release_summary(self) -> str | None:
+        """Show low disk space before the user attempts an available update."""
+        if not self._update_info.get("hasUpdate"):
+            return None
+        percent = self.coordinator.data.storage.get("disk_percent")
+        if percent is None or percent < LOW_DISK_PERCENT:
+            return None
+        return self._disk_warning.format(percent=percent)
+
+    @property
     def in_progress(self) -> bool:
         """Return whether HA initiated an update for this container."""
         return self._installing
@@ -187,6 +214,21 @@ class ArcaneContainerUpdate(ArcaneEntity, UpdateEntity):
         self.async_write_ha_state()
         try:
             await self.coordinator.async_install_update(self._key)
+        except ArcaneApiError as err:
+            message = str(err).lower()
+            if err.status != 507 and not any(
+                detail in message
+                for detail in ("no space left on device", "disk quota exceeded")
+            ):
+                raise HomeAssistantError(str(err)) from err
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key=(
+                    "update_disk_full_with_cleanup"
+                    if self.coordinator.client.uses_api_v3
+                    else "update_disk_full"
+                ),
+            ) from err
         finally:
             self._installing = False
             self.async_write_ha_state()

@@ -23,6 +23,7 @@ from .const import (
 )
 from .coordinator import ArcaneCoordinator
 from .entity import compose_project
+from .repairs import async_setup_storage_repair
 from .services import async_register_services
 from .stale import async_setup_stale_cleanup
 
@@ -47,6 +48,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ArcaneConfigEntry) -> bo
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await async_setup_stale_cleanup(hass, entry, coordinator)
+    async_setup_storage_repair(hass, entry)
     return True
 
 
