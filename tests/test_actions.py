@@ -170,6 +170,27 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
             task.cancel()
         await asyncio.gather(*self.entry.tasks, return_exceptions=True)
 
+    def test_digest_update_prefers_distinct_version_but_can_show_digest(self):
+        info = {
+            "hasUpdate": True,
+            "updateType": "digest",
+            "currentVersion": "1.37.5",
+            "latestVersion": "1.38.0",
+            "currentDigest": "sha256:4fe17f415f90087",
+            "latestDigest": "sha256:56a42f2a8c00a9c",
+        }
+        self.coordinator.data.containers["scan"]["updateInfo"] = info
+        entity = updates.ArcaneContainerUpdate(self.coordinator, "scan", "")
+
+        self.assertEqual(entity.installed_version, "1.37.5")
+        self.assertEqual(entity.latest_version, "1.38.0")
+
+        for latest_version in ("1.37.5", None):
+            with self.subTest(latest_version=latest_version):
+                info["latestVersion"] = latest_version
+                self.assertEqual(entity.installed_version, "1.37.5@4fe17f415f90")
+                self.assertEqual(entity.latest_version, "1.37.5@56a42f2a8c00")
+
     def test_update_warning_uses_current_storage_and_clears_after_cleanup(self):
         data = self.coordinator.data
         data.containers["scan"]["updateInfo"] = {"hasUpdate": True}
